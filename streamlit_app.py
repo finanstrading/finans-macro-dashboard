@@ -3854,6 +3854,19 @@ def filtrar_drivers_por_releases(
 
     return drivers_filtrados
 
+def conciliar_drivers_con_publicaciones(drivers, releases, currency):
+    """Preserve model contributions; release matching is metadata, not a gate."""
+    confirmed = filtrar_drivers_por_releases(drivers, releases, currency=currency)
+    indexed = {(d['Familia'], d['Indicador']): d for d in confirmed}
+    result = []
+    for driver in drivers:
+        key = (driver['Familia'], driver['Indicador'])
+        matched = indexed.get(key)
+        item = dict(matched if matched is not None else driver)
+        item['Publicación vinculada'] = matched is not None
+        result.append(item)
+    return result
+
 def obtener_interpretacion_ia(divisa, indicador):
     """
     Devuelve la interpretación IA correspondiente
@@ -6319,10 +6332,8 @@ def calcular_drivers_historicos_currency_score(
         # CONSERVAR SOLO INDICADORES REALMENTE PUBLICADOS
         # ===================================================
 
-        drivers = filtrar_drivers_por_releases(
-            drivers,
-            releases_intervalo,
-            currency=currency_normalizada,
+        drivers = conciliar_drivers_con_publicaciones(
+            drivers, releases_intervalo, currency_normalizada
         )
 
         # ===================================================
@@ -6416,19 +6427,26 @@ def calcular_drivers_ultimo_cambio(
     # RECONSTRUIR LOS DOS ESTADOS
     # ===================================================
 
-    resultados_anteriores = analizar_divisa_completa(
-        df_currency,
-        currency,
-        indicadores_currency,
-        fecha_corte=fecha_anterior,
-    )
+    series_release = {}
+    if currency in RELEASE_AWARE_CURRENCIES:
+        series_release = construir_df_currency_por_release(df_currency, currency, indicadores_currency)
+    if series_release:
+        resultados_anteriores = analizar_divisa_por_release(series_release, currency, fecha_anterior)
+        resultados_actuales = analizar_divisa_por_release(series_release, currency, fecha_actual)
+    else:
+        resultados_anteriores = analizar_divisa_completa(
+            df_currency,
+            currency,
+            indicadores_currency,
+            fecha_corte=fecha_anterior,
+        )
 
-    resultados_actuales = analizar_divisa_completa(
-        df_currency,
-        currency,
-        indicadores_currency,
-        fecha_corte=fecha_actual,
-    )
+        resultados_actuales = analizar_divisa_completa(
+            df_currency,
+            currency,
+            indicadores_currency,
+            fecha_corte=fecha_actual,
+        )
 
     currency_score_anterior = calcular_currency_score(
         currency,
@@ -10587,6 +10605,11 @@ try:
                         f"Dirección macro: {direccion}"
                     )
 
+                    impacto_total = sum(d.get("Impacto estimado", 0) for d in drivers_cambio)
+                    residual = variacion_cambio - impacto_total
+                    if abs(residual) >= 0.05:
+                        st.caption(f"Variación no atribuida: {residual:+.2f} pts (estimaciones, redondeo o cambios de ponderación).")
+
                     if not drivers_cambio:
 
                         st.write(
@@ -10637,6 +10660,9 @@ try:
                             st.markdown(
                                 f"**{nombre_driver}**"
                             )
+
+                            if not driver.get("Publicación vinculada", False):
+                                st.caption("Cambio del modelo · publicación no vinculada")
 
                             if familia_driver:
                                 st.caption(
