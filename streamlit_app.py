@@ -4601,12 +4601,12 @@ def construir_df_currency_por_release(
             },
 
             "CPI YoY": {
-                "names": ["CPI"],
+                "names": ["CPI", "Inflation Rate"],
                 "comparison": "yoy",
             },
 
             "Core CPI YoY": {
-                "names": ["Core CPI"],
+                "names": ["Core CPI", "Core Inflation Rate"],
                 "comparison": "yoy",
             },
 
@@ -5154,6 +5154,8 @@ def construir_df_currency_por_release(
                 .eq(comparison_objetivo)
             ]
 
+        releases_indicador = releases_indicador[convertir_valores(releases_indicador["Actual"]).notna()].copy()
+
         releases_indicador = (
             releases_indicador
             .dropna(
@@ -5281,6 +5283,18 @@ def construir_df_currency_por_release(
             # Q3 -> septiembre
             # Q4 -> diciembre
             # ===================================================
+
+            # Explicit periods exported by Sheets: preserve the stated year.
+            import re
+            q = re.fullmatch(r"Q([1-4])\s*[-/ ]?\s*(\d{4})", periodo_texto, re.I)
+            if q:
+                return pd.Period(year=int(q[2]), month=int(q[1])*3, freq="M")
+            if re.fullmatch(r"\d{4}-\d{2}(?:-\d{2}(?:[ T].*)?)?", periodo_texto):
+                fecha = pd.to_datetime(periodo_texto, errors="coerce")
+                return fecha.to_period("M") if pd.notna(fecha) else pd.NaT
+            m = re.fullmatch(r"([A-Za-z]+)\.?\s+(\d{4})", periodo_texto)
+            if m and m[1][:3].lower() in meses_periodo:
+                return pd.Period(year=int(m[2]), month=meses_periodo[m[1][:3].lower()], freq="M")
 
             periodo_upper = periodo_texto.upper()
 
