@@ -3685,6 +3685,7 @@ MAPA_INDICADORES_IA = {
 def filtrar_drivers_por_releases(
     drivers,
     releases_intervalo,
+    currency=None,
 ):
     """
     Conserva únicamente drivers cuyo indicador tuvo
@@ -3701,6 +3702,7 @@ def filtrar_drivers_por_releases(
         return []
 
     releases = releases_intervalo.copy()
+    releases = releases[convertir_valores(releases["Actual"]).notna()].copy()
 
     releases["_indicator_clean"] = (
         releases["Indicator"]
@@ -3765,7 +3767,28 @@ def filtrar_drivers_por_releases(
             [indicador],
         )
 
+        # CAD: match frequency explicitly; never confuse annualized or monthly GDP.
+        cad_specs = {
+            "cpi yoy": (["cpi", "inflation rate"], "yoy"),
+            "core cpi yoy": (["core cpi", "core inflation rate"], "yoy"),
+            "gdp growth rate (qoq)": (["gdp growth rate", "gdp growth rate qoq"], "qoq"),
+            "gdp annual growth rate (yoy)": (["gdp growth rate", "gdp yoy"], "yoy"),
+        }
+        spec = cad_specs.get(indicador) if currency == "CAD" else None
         coincidencias = []
+        if spec:
+            names, comparison = spec
+            matched = releases[releases["_indicator_clean"].isin(names) & releases["Comparison"].eq(comparison)]
+            if not matched.empty:
+                coincidencias.append(matched)
+            elif indicador == "gdp annual growth rate (yoy)":
+                # Same publication clock as the existing historical proxy, not its value.
+                proxy = releases[releases["_indicator_clean"].eq("gdp growth rate") & releases["Comparison"].eq("qoq")].copy()
+                if not proxy.empty:
+                    proxy[["Actual", "Previous", "Estimate"]] = None
+                    proxy["Indicator"] = "GDP Growth Rate (fecha proxy)"
+                    coincidencias.append(proxy)
+            candidatos = []
 
         for candidato in candidatos:
 
@@ -4033,11 +4056,11 @@ def convertir_fechas(serie):
         ~texto.str.fullmatch(r"\d+([.,]\d+)?")
     )
 
-    fecha_general = pd.to_datetime(
-        texto_fecha,
-        errors="coerce",
-        dayfirst=True
-    )
+    # ISO dates are year-month-day, never day-first.
+    iso = texto_fecha.str.match(r"^\d{4}-\d{2}-\d{2}(?:$|[ t])", na=False)
+    fecha_general = pd.to_datetime(texto_fecha.where(~iso), errors="coerce", format="mixed", dayfirst=True)
+    fecha_iso = pd.to_datetime(texto_fecha.where(iso), errors="coerce", format="ISO8601")
+    fecha_general = fecha_general.fillna(fecha_iso)
 
     return fecha_mes_año.fillna(fecha_general)
 
@@ -5725,7 +5748,7 @@ def calcular_historico_currency_score(
     data_version,
     frecuencia="W",
     periodos=26,
-    revision="release_v19",
+    revision="release_v20",
 ):
 
 
@@ -6299,6 +6322,7 @@ def calcular_drivers_historicos_currency_score(
         drivers = filtrar_drivers_por_releases(
             drivers,
             releases_intervalo,
+            currency=currency_normalizada,
         )
 
         # ===================================================
@@ -9098,7 +9122,7 @@ def _warm_currency_scores():
                 continue
             version = calcular_data_version(frame, currency)
             analizar_divisa_completa(frame, currency, obtener_indicadores(frame))
-            history = calcular_historico_currency_score(currency, version, frecuencia="W", periodos=26, revision="release_18")
+            history = calcular_historico_currency_score(currency, version, frecuencia="W", periodos=26, revision="release_v20")
             if history is not None and not history.empty:
                 calcular_drivers_historicos_currency_score(currency, history, data_version=version)
                 calcular_drivers_ultimo_cambio(currency, history, data_version=version)
@@ -10101,7 +10125,7 @@ try:
             data_version,
             frecuencia="W",
             periodos=26,
-            revision="release_18",
+            revision="release_v20",
         )
 
         print(
